@@ -29,6 +29,7 @@ button:focus-visible{outline:3px solid #8fd0d6;outline-offset:2px}
 .karte{background:#16242bf5;border-radius:22px;padding:18px;width:100%;max-width:440px;display:flex;flex-direction:column;gap:12px;max-height:60vh;overflow:auto}
 .karte h1,.karte h2{margin:0;font-size:28px;line-height:1.1}.karte h2{font-size:20px}
 .karte p{margin:0;color:#d3dad7}
+#offline{color:#8fd0d6!important;font-weight:600}
 #wahl{display:flex;flex-wrap:wrap;gap:8px}
 #rot{position:fixed;inset:0;background:#ff2a10;mix-blend-mode:multiply;pointer-events:none}
 </style>
@@ -41,6 +42,7 @@ button:focus-visible{outline:3px solid #8fd0d6;outline-offset:2px}
   <div class="karte" id="start">
     <h1>Sternenkarte</h1>
     <p>Halte dein Handy an den Himmel und sieh, was dort steht. Dafür braucht die Seite Bewegung und Standort. Beides bleibt auf deinem Handy.</p>
+    <p id="offline" hidden></p>
     <button class="haupt" id="an">Sensoren aktivieren</button>
     <button id="ohne">Mit dem Finger umsehen</button>
   </div>
@@ -555,7 +557,14 @@ himmel();setInterval(()=>{if(!document.hidden)himmel()},2000);
 setInterval(()=>{zeige();hinweise()},200);
 let t0=performance.now();
 requestAnimationFrame(function lauf(t){ansicht(Math.min(100,t-t0));t0=t;male();requestAnimationFrame(lauf)});
-if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+// Für den Betrieb ohne Internet speichern und anzeigen, sobald alles da ist
+if('serviceWorker'in navigator&&isSecureContext&&location.protocol!=='file:'){
+  const o=$('offline');o.hidden=false;o.textContent='Wird für offline gespeichert …';
+  navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>caches.match('./')).then(k=>{
+    o.textContent=k?'Offline bereit: läuft auch ohne Internet.':'Offline-Kopie fehlt noch. Öffne die Karte einmal mit Internet.';
+    navigator.storage?.persist?.().catch(()=>{});
+  }).catch(()=>{o.textContent='Offline-Kopie fehlt noch. Öffne die Karte einmal mit Internet.'});
+}
 }
 </script>
 </body>
