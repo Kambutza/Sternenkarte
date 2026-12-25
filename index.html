@@ -32,6 +32,7 @@ button:focus-visible{outline:3px solid #8fd0d6;outline-offset:2px}
 .karte h1,.karte h2{margin:0;font-size:28px;line-height:1.1}.karte h2{font-size:20px}
 .karte p{margin:0;color:#d3dad7}
 #offline{color:#8fd0d6!important;font-weight:600}
+#wahl:empty{display:none!important}#wahl .haupt{flex:1}
 #wahl{display:flex;flex-wrap:wrap;gap:8px}
 #rot{position:fixed;inset:0;background:#ff2a10;mix-blend-mode:multiply;pointer-events:none}
 </style>
@@ -54,6 +55,7 @@ button:focus-visible{outline:3px solid #8fd0d6;outline-offset:2px}
     <p id="atext"></p>
     <div id="wahl"></div>
     <button class="haupt" id="passt" hidden>Passt</button>
+    <button id="andere" hidden>Ich kenne einen Stern</button>
     <button id="kompass" hidden>Wieder Kompass benutzen</button>
     <button id="azu">Schließen</button>
   </div>
@@ -427,7 +429,7 @@ async function kameraAn(){
     strom?.getTracks().forEach(t=>t.stop());strom=neu;video.srcObject=neu;video.hidden=false;kamera=true;
     $('kamera').setAttribute('aria-pressed',true);
     await video.play().catch(()=>{});
-    melde('Passt es nicht genau? Zieh die Karte mit dem Finger auf den Mond oder einen hellen Stern. Mit zwei Fingern änderst du die Größe.',9000);
+    melde('Passt es nicht genau? Zieh die Karte mit dem Finger auf den Mond oder die Sonne. Mit zwei Fingern änderst du die Größe.',9000);
   }catch(e){
     kameraAus();
     melde(e?.name==='NotAllowedError'?'Der Zugriff auf die Kamera wurde abgelehnt. Erlaube ihn in den iPhone-Einstellungen für Safari.':'Die Kamera lässt sich hier nicht öffnen.',12000);
@@ -565,14 +567,41 @@ $('nacht').onclick=()=>{const an=$('rot').hidden;$('rot').hidden=!an;$('nacht').
 
 let marke=null;
 function ausrichten(offen){$('ausricht').hidden=!offen;$('leiste').hidden=offen;marke=null}
+const knopf=(o,haupt)=>{const b=document.createElement('button');b.textContent=o.name;if(haupt)b.className='haupt';b.onclick=()=>peile(o);return b};
+function peile(o){
+  marke=o;$('wahl').replaceChildren();$('andere').hidden=true;$('kompass').hidden=true;
+  const w=mod(Math.atan2(o.v[0],o.v[1])/G),h=Math.round(Math.asin(o.v[2])/G);
+  $('atitel').textContent=o.name+' anpeilen';
+  $('atext').textContent=(o.id==='Sun'?'Schau nie direkt in die Sonne, nur aufs Display. ':'')+
+    'Steht gerade im '+HIMMELSRICHTUNG[Math.round(w/45)%8]+', '+h+'° hoch. Richte das Fadenkreuz am Himmel genau darauf und tippe auf „Passt“.'+(kamera?'':' Mit eingeschalteter Kamera geht es am einfachsten.');
+  $('passt').hidden=false;
+}
+// Warum Mond oder Sonne gerade nicht taugen, mit der nächsten Aufgangszeit
+function warum(p){
+  const er=p.id==='Moon'?'Der Mond':'Die Sonne';
+  if(p.id==='Moon'&&mondZuSchmal())return er+' ist gerade um Neumond und kaum zu sehen.';
+  if(p.v[2]>.94)return er+' steht gerade zu hoch.';
+  if(p.v[2]>0)return er+' steht gerade zu tief.';
+  const t=A.SearchRiseSet(p.id,new A.Observer(ort.lat,ort.lon,200),1,new Date(),2);if(!t)return er+' geht bald nicht auf.';
+  const tag=t.date.toDateString()===new Date().toDateString()?'heute':t.date.toDateString()===new Date(Date.now()+864e5).toDateString()?'morgen':'übermorgen';
+  return er+' geht '+tag+' um '+t.date.toLocaleTimeString('de',{hour:'2-digit',minute:'2-digit'})+' auf.';
+}
+const mondZuSchmal=()=>Math.abs(winkel(mondPhase))<25;
 $('aus').onclick=()=>{
   if(!live||!roh){melde('Schalte zuerst „Live“ ein.',4000);return}
-  ausrichten(true);$('atitel').textContent='Was siehst du am Himmel?';
+  ausrichten(true);
+  const beide=[planeten[1],planeten[0]],da=beide.filter(p=>p.v[2]>.035&&p.v[2]<.94&&!(p.id==='Moon'&&mondZuSchmal()));
+  $('atitel').textContent=da.length>1?'Mond oder Sonne?':da.length?(da[0].id==='Moon'?'Am Mond':'An der Sonne')+' ausrichten':'Mond und Sonne fehlen gerade';
+  $('atext').textContent=da.length?'Damit korrigierst du den Kompass.':beide.map(warum).join(' ')+' Bis dahin hilft der Kompass: Halte das Handy kurz flach, weg von Metall und Magneten.';
+  $('wahl').replaceChildren(...da.map(o=>knopf(o,true)));
+  $('andere').hidden=false;$('passt').hidden=true;$('kompass').hidden=!vonHand;
+};
+$('andere').onclick=()=>{
   const hoch=o=>o.v[2]>.1&&o.v[2]<.94;
-  const liste=[...planeten.filter(p=>['Moon','Venus','Jupiter','Mars','Saturn'].includes(p.id)&&hoch(p)),...sterne.filter(s=>s.name&&s.mag<1.4&&hoch(s))].slice(0,9);
-  $('atext').textContent=liste.length?'Wähle etwas, das du sicher erkennst. Damit korrigierst du den Kompass.':'Gerade steht nichts Passendes günstig am Himmel.';
-  $('wahl').replaceChildren(...liste.map(o=>{const b=document.createElement('button');b.textContent=o.name;b.onclick=()=>{marke=o;$('wahl').replaceChildren();$('atitel').textContent=o.name+' anpeilen';$('atext').textContent='Richte die Rückseite des Handys genau auf '+o.name+' am Himmel. Tippe dann auf „Passt“.';$('passt').hidden=false};return b}));
-  $('passt').hidden=true;$('kompass').hidden=!vonHand;
+  const liste=[...planeten.filter(p=>['Venus','Jupiter','Mars','Saturn'].includes(p.id)&&hoch(p)),...sterne.filter(s=>s.name&&s.mag<1.4&&hoch(s))].slice(0,8);
+  $('andere').hidden=true;$('atitel').textContent='Stern oder Planet';
+  $('atext').textContent=liste.length?'Wähle nur etwas, das du sicher erkennst.':'Gerade steht nichts Passendes günstig am Himmel.';
+  $('wahl').replaceChildren(...liste.map(o=>knopf(o)));
 };
 $('passt').onclick=()=>{
   const f=basis(roh,versatz).f,a=v=>Math.atan2(v[0],v[1])/G,h=v=>Math.asin(v[2])/G;
