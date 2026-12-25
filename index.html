@@ -14,6 +14,7 @@
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;background:#0a1218;color:#f1ecdf;font:16px/1.4 -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;overscroll-behavior:none}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
 button{font:inherit;font-weight:600;min-height:48px;padding:0 18px;border:0;border-radius:24px;background:#24343d;color:#f1ecdf;touch-action:manipulation}
 button.haupt,button[aria-pressed=true]{background:#f1e3b4;color:#141a1d}
@@ -26,6 +27,7 @@ button:focus-visible{outline:3px solid #8fd0d6;outline-offset:2px}
 #unten>*{pointer-events:auto}
 #hinweis{background:#16242bf2;border-radius:14px;padding:10px 14px;font-size:15px;max-width:440px;text-align:center}
 .leiste{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.leiste button{padding:0 11px;font-size:15px}
 .karte{background:#16242bf5;border-radius:22px;padding:18px;width:100%;max-width:440px;display:flex;flex-direction:column;gap:12px;max-height:60vh;overflow:auto}
 .karte h1,.karte h2{margin:0;font-size:28px;line-height:1.1}.karte h2{font-size:20px}
 .karte p{margin:0;color:#d3dad7}
@@ -35,13 +37,14 @@ button:focus-visible{outline:3px solid #8fd0d6;outline-offset:2px}
 </style>
 </head>
 <body>
+<video id="kam" playsinline muted autoplay hidden></video>
 <canvas id="c" aria-label="Sternenkarte"></canvas>
 <div id="ziel"><b id="zname"></b><span id="zinfo"></span></div>
 <div id="unten">
   <div id="hinweis" role="status" hidden></div>
   <div class="karte" id="start">
     <h1>Sternenkarte</h1>
-    <p>Halte dein Handy an den Himmel und sieh, was dort steht. Dafür braucht die Seite Bewegung und Standort. Beides bleibt auf deinem Handy.</p>
+    <p>Halte dein Handy an den Himmel und sieh, was dort steht. Dafür braucht die Seite Bewegung und Standort. Alles bleibt auf deinem Handy, auch das Kamerabild.</p>
     <p id="offline" hidden></p>
     <button class="haupt" id="an">Sensoren aktivieren</button>
     <button id="ohne">Mit dem Finger umsehen</button>
@@ -56,6 +59,7 @@ button:focus-visible{outline:3px solid #8fd0d6;outline-offset:2px}
   </div>
   <div class="leiste" id="leiste" hidden>
     <button id="live" aria-pressed="false">Live</button>
+    <button id="kamera" aria-pressed="false">Kamera</button>
     <button id="aus">Ausrichten</button>
     <button id="nacht" aria-pressed="false">Rotlicht</button>
   </div>
@@ -358,7 +362,7 @@ function himmel(){
 /* ---------- Blickrichtung ---------- */
 let live=false, fov=70, az=180, alt=35;
 let blick=null;                          // geglättet: {f,o} = vorne, oben
-let roh=null, versatz=0, kompassN=0, vonHand=false, letztesEreignis=0;
+let roh=null, versatz=0, hoehe=0, kompassN=0, vonHand=false, letztesEreignis=0;
 
 // Missweisung: der Kompass zeigt magnetisch Nord, die Karte braucht geografisch Nord
 function missweisung(){
@@ -370,7 +374,8 @@ function basis(e,v){
   const a=(e.a+v)*G,b=e.b*G,g=e.g*G,ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b),cg=Math.cos(g),sg=Math.sin(g);
   const x=[ca*cg-sa*sb*sg,sa*cg+ca*sb*sg,-cb*sg], y=[-sa*cb,ca*cb,sb], z=[ca*sg+sa*sb*cg,sa*sg-ca*sb*cg,cb*cg];
   const w=(screen.orientation?.angle??window.orientation??0)*G,s=Math.sin(w),c=Math.cos(w);
-  return{f:z.map(n=>-n),o:x.map((n,i)=>n*s+y[i]*c)};
+  const f=z.map(n=>-n),o=x.map((n,i)=>n*s+y[i]*c),ch=Math.cos(hoehe*G),sh=Math.sin(hoehe*G);
+  return{f:f.map((n,i)=>n*ch+o[i]*sh),o:o.map((n,i)=>n*ch-f[i]*sh)};
 }
 function sensor(e){
   if(e.alpha==null||e.beta==null)return;
@@ -404,20 +409,52 @@ function ansicht(dt){
   blick={f,o,r};
 }
 
+/* ---------- Kamera ---------- */
+// Bildwinkel der langen Videoseite in Grad. Geschätzt für die iPhone-Hauptkamera, mit zwei Fingern anpassbar.
+const video=$('kam');let kamera=false, kamWinkel=63, strom=null;
+try{const n=+localStorage.getItem('sternkarte-kamera');if(n>=35&&n<=110)kamWinkel=n}catch{}
+function kameraAus(){
+  kamera=false;strom?.getTracks().forEach(t=>t.stop());strom=null;video.srcObject=null;video.hidden=true;
+  $('kamera').setAttribute('aria-pressed',false);
+}
+async function kameraAn(){
+  if(!live)await sensorenAn();
+  if(!live)return;
+  try{
+    if(!navigator.mediaDevices?.getUserMedia)throw 0;
+    const neu=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+    if(!live){neu.getTracks().forEach(t=>t.stop());return}
+    strom?.getTracks().forEach(t=>t.stop());strom=neu;video.srcObject=neu;video.hidden=false;kamera=true;
+    $('kamera').setAttribute('aria-pressed',true);
+    await video.play().catch(()=>{});
+    melde('Passt es nicht genau? Zieh die Karte mit dem Finger auf den Mond oder einen hellen Stern. Mit zwei Fingern änderst du die Größe.',9000);
+  }catch(e){
+    kameraAus();
+    melde(e?.name==='NotAllowedError'?'Der Zugriff auf die Kamera wurde abgelehnt. Erlaube ihn in den iPhone-Einstellungen für Safari.':'Die Kamera lässt sich hier nicht öffnen.',12000);
+  }
+}
+// Brennweite in Bildschirmpunkten, passend zum bildschirmfüllend zugeschnittenen Video
+function brennweite(){
+  const vw=video.videoWidth||1920,vh=video.videoHeight||1080,m=Math.max(W/vw,H/vh);
+  return Math.max(vw,vh)*m/2/Math.tan(kamWinkel*G/2);
+}
+
 /* ---------- Zeichnen ---------- */
 const cv=$('c'),x=cv.getContext('2d');let W=1,H=1;
 function groesse(){const d=Math.min(devicePixelRatio||1,3);W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;x.setTransform(d,0,0,d,0,0)}
 addEventListener('resize',groesse);groesse();
-let K=1;
-const proj=v=>{const p=dot(v,blick.f);if(p<-.3)return null;const s=K/(1+p);return[W/2+dot(v,blick.r)*s,H/2-dot(v,blick.o)*s]};
+let K=1, sicht=70;                       // sicht: Bildwinkel, der gerade zu sehen ist
+// Kamerabilder sind geradlinig projiziert, die freie Karte winkeltreu (stereografisch)
+const proj=v=>{const p=dot(v,blick.f);if(p<(kamera?.15:-.3))return null;const s=kamera?K/p:K/(1+p);return[W/2+dot(v,blick.r)*s,H/2-dot(v,blick.o)*s]};
 const drin=(p,m=30)=>p&&p[0]>-m&&p[0]<W+m&&p[1]>-m&&p[1]<H+m;
 let belegt=[];
 function text(t,px,py,groesse,farbe,fett,mitte){
   x.font=(fett?'600 ':'')+groesse+'px -apple-system,system-ui,sans-serif';
   const b=x.measureText(t).width,l=mitte?px-b/2:px,r=[l-3,py-groesse*.7,b+6,groesse*1.4];
   if(belegt.some(q=>r[0]<q[0]+q[2]&&q[0]<r[0]+r[2]&&r[1]<q[1]+q[3]&&q[1]<r[1]+r[3]))return;
-  belegt.push(r);x.fillStyle=farbe;x.textBaseline='middle';x.fillText(t,l,py);
+  belegt.push(r);x.textBaseline='middle';if(kamera){x.strokeStyle='#000b';x.lineWidth=4;x.lineJoin='round';x.strokeText(t,l,py)}x.fillStyle=farbe;x.fillText(t,l,py);
 }
+const ring=(p,r,f)=>{x.strokeStyle=f;x.lineWidth=1.5;x.beginPath();x.arc(p[0],p[1],r,0,7);x.stroke()};
 const punkt=(p,r,f)=>{x.fillStyle=f;x.beginPath();x.arc(p[0],p[1],r,0,7);x.fill()};
 function mond(p,r){
   // beleuchtete Seite zur Sonne drehen
@@ -431,6 +468,12 @@ function mond(p,r){
   x.fill();x.restore();
 }
 function boden(){
+  if(kamera){
+    // nur eine Horizontlinie, damit das Kamerabild frei bleibt
+    x.strokeStyle='#7fa79f';x.lineWidth=1.5;x.beginPath();let vor=null;
+    for(let i=0;i<=72;i++){const w=i*5*G,p=proj([Math.sin(w),Math.cos(w),0]);if(p&&vor){x.moveTo(...vor);x.lineTo(...p)}vor=p}
+    x.stroke();return;
+  }
   const a=blick.r[2],b=blick.o[2];let c=blick.f[2];if(Math.abs(c)<1e-3)c=c<0?-1e-3:1e-3;
   x.beginPath();x.arc(W/2+K*a/c,H/2-K*b/c,K/Math.abs(c),0,2*Math.PI);
   x.strokeStyle='#7fa79f';x.lineWidth=1.5;x.stroke();
@@ -439,21 +482,25 @@ function boden(){
 }
 const RICHTUNG=['N','NO','O','SO','S','SW','W','NW'];
 function male(){
-  K=Math.max(W,H)/2/Math.tan(fov*G/4);belegt=[[W/2-22,H/2-22,44,44],[W/2-120,0,240,110]];
+  if(kamera){K=brennweite();sicht=2*Math.atan(Math.max(W,H)/2/K)/G}else{K=Math.max(W,H)/2/Math.tan(fov*G/4);sicht=fov}
+  belegt=[[W/2-22,H/2-22,44,44],[W/2-120,0,240,110]];
+  if(kamera)x.clearRect(0,0,W,H);
+  else{
   x.fillStyle='#0a1218';x.fillRect(0,0,W,H);
   const z=proj([0,0,1])||[W/2,-H],g=x.createRadialGradient(z[0],z[1],0,z[0],z[1],K*1.1);
   g.addColorStop(0,'#0a1218');g.addColorStop(1,'#1b3a46');x.fillStyle=g;x.fillRect(0,0,W,H);
+  }
   x.strokeStyle='#7ba6ae80';x.lineWidth=1;x.beginPath();
   for(const b of bilder)for(const l of b.linien){let vor=null;for(const q of l){const p=proj(q.v);if(p&&vor&&(drin(p,200)||drin(vor,200))){x.moveTo(...vor);x.lineTo(...p)}vor=p}}
   x.stroke();
-  const grenze=fov>60?5:6, gr=fov>60?1:1.25;
-  for(const s of sterne){if(s.mag>grenze)break;const p=proj(s.v);if(drin(p,5))punkt(p,Math.max(.6,(5.6-s.mag)*.62)*gr,s.farbe)}
-  for(const q of planeten){const p=proj(q.v);if(!drin(p))continue;if(q.id==='Moon')mond(p,q.r);else punkt(p,q.r,q.farbe)}
+  const grenze=kamera?4:sicht>60?5:6, gr=sicht>60?1:1.25;
+  for(const s of sterne){if(s.mag>grenze)break;const p=proj(s.v);if(!drin(p,5))continue;if(kamera&&s.mag<2.5)ring(p,11-s.mag*1.5,s.farbe);else punkt(p,Math.max(.6,(5.6-s.mag)*.62)*gr,s.farbe)}
+  for(const q of planeten){const p=proj(q.v);if(!drin(p))continue;if(kamera)ring(p,q.r+9,q.farbe);else if(q.id==='Moon')mond(p,q.r);else punkt(p,q.r,q.farbe)}
   boden();
-  for(const q of planeten){const p=proj(q.v);if(drin(p))text(q.name,p[0]+q.r+6,p[1],16,q.v[2]<0?'#8d9895':q.farbe,true)}
+  for(const q of planeten){const p=proj(q.v);if(drin(p))text(q.name,p[0]+q.r+(kamera?14:6),p[1],16,q.v[2]<0?'#8d9895':q.farbe,true)}
   RICHTUNG.forEach((n,i)=>{const w=i*45*G,p=proj([Math.sin(w),Math.cos(w),0]);if(drin(p))text(n,p[0],p[1]+14,i%2?14:18,'#f1e3b4',true,true)});
-  const ng=fov>60?1.7:fov>35?2.8:4;
-  for(const s of sterne){if(s.mag>ng)break;if(s.name&&s.v[2]>0){const p=proj(s.v);if(drin(p))text(s.name,p[0]+9,p[1],14,'#d8dfdc')}}
+  const ng=sicht>65?1.7:sicht>35?2.8:4;
+  for(const s of sterne){if(s.mag>ng)break;if(s.name&&s.v[2]>0){const p=proj(s.v);if(drin(p))text(s.name,p[0]+(kamera?15:9),p[1],14,'#d8dfdc')}}
   for(const b of bilder)if(b.v[2]>0){const p=proj(b.v);if(drin(p))text(b.name,p[0],p[1],14,'#8fc4c9',false,true)}
   x.strokeStyle='#f1e3b4';x.lineWidth=1.5;x.beginPath();x.arc(W/2,H/2,16,0,7);
   for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){x.moveTo(W/2+a*12,H/2+b*12);x.lineTo(W/2+a*22,H/2+b*22)}x.stroke();
@@ -463,7 +510,7 @@ function male(){
 const HIMMELSRICHTUNG=['Norden','Nordosten','Osten','Südosten','Süden','Südwesten','Westen','Nordwesten'];
 function zeige(){
   const f=blick.f,h=Math.asin(Math.max(-1,Math.min(1,f[2])))/G,a=mod(Math.atan2(f[0],f[1])/G);
-  const grad=v=>Math.acos(Math.min(1,dot(v,f)))/G, nah=fov*.07;
+  const grad=v=>Math.acos(Math.min(1,dot(v,f)))/G, nah=sicht*.07;
   let best=null,w=1e9;
   for(const p of planeten){const d=grad(p.v)*.6;if(d<nah&&d<w){w=d;best=p.name}}
   for(const s of sterne){if(s.mag>4)break;if(!s.name)continue;const d=grad(s.v)*(s.mag<1.5?.8:1);if(d<nah&&d<w){w=d;best=s.name}}
@@ -484,6 +531,7 @@ function hinweise(){
 /* ---------- Bedienung ---------- */
 function setzeLive(an){
   if(!an&&live&&blick){az=mod(Math.atan2(blick.f[0],blick.f[1])/G);alt=Math.max(-89,Math.min(89,Math.asin(blick.f[2])/G))}
+  if(!an&&kamera)kameraAus();
   live=an;$('live').setAttribute('aria-pressed',an);
 }
 let lauscht=false;
@@ -512,6 +560,7 @@ const los=()=>{$('start').hidden=true;$('leiste').hidden=false};
 $('an').onclick=async()=>{const s=sensorenAn();los();await s;standort()};
 $('ohne').onclick=()=>{los();standort()};
 $('live').onclick=()=>live?setzeLive(false):sensorenAn();
+$('kamera').onclick=()=>kamera?kameraAus():kameraAn();
 $('nacht').onclick=()=>{const an=$('rot').hidden;$('rot').hidden=!an;$('nacht').setAttribute('aria-pressed',an)};
 
 let marke=null;
@@ -526,10 +575,11 @@ $('aus').onclick=()=>{
   $('passt').hidden=true;$('kompass').hidden=!vonHand;
 };
 $('passt').onclick=()=>{
-  const f=basis(roh,versatz).f,a=v=>Math.atan2(v[0],v[1])/G;
+  const f=basis(roh,versatz).f,a=v=>Math.atan2(v[0],v[1])/G,h=v=>Math.asin(v[2])/G;
+  hoehe=Math.max(-15,Math.min(15,hoehe+h(marke.v)-h(f)));
   versatz+=winkel(a(f)-a(marke.v));vonHand=true;ausrichten(false);melde('Ausgerichtet.',2500);
 };
-$('kompass').onclick=()=>{vonHand=false;kompassN=0;ausrichten(false)};
+$('kompass').onclick=()=>{vonHand=false;kompassN=0;hoehe=0;ausrichten(false)};
 $('azu').onclick=()=>ausrichten(false);
 
 const finger=new Map();let abstand=0,weg=0;
@@ -539,14 +589,19 @@ cv.onpointermove=e=>{
   const dx=e.clientX-alt0[0],dy=e.clientY-alt0[1];finger.set(e.pointerId,[e.clientX,e.clientY]);
   if(finger.size===2){const[a,b]=[...finger.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(abstand)zoom(abstand/d);abstand=d;return}
   weg+=Math.hypot(dx,dy);if(weg<12)return;
+  if(kamera){                             // Karte über das Bild schieben
+    if(!roh)return;
+    versatz+=dx/K/G/Math.max(.25,Math.hypot(blick.f[0],blick.f[1]));hoehe=Math.max(-15,Math.min(15,hoehe+dy/K/G));vonHand=true;return;
+  }
   if(live)setzeLive(false);
   const g=2/K/G;az=mod(az-dx*g/Math.max(.25,Math.cos(alt*G)));alt=Math.max(-89,Math.min(89,alt+dy*g));
 };
 cv.onpointerup=cv.onpointercancel=e=>{finger.delete(e.pointerId);abstand=0};
-const zoom=f=>{fov=Math.max(15,Math.min(120,fov*f))};
+const zoom=f=>{if(kamera){kamWinkel=Math.max(35,Math.min(110,kamWinkel*f));try{localStorage.setItem('sternkarte-kamera',kamWinkel.toFixed(1))}catch{}return}fov=Math.max(15,Math.min(120,fov*f))};
 cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.001))},{passive:false});
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden)return;
+  if(kamera){if(strom?.getVideoTracks()[0]?.readyState==='live')video.play().catch(()=>{});else kameraAn()}
   himmel();roh=null;kompassN=0;                 // nach einer Pause kann der Kreisel neu beginnen
   if(vonHand){vonHand=false;if(live)melde('Bitte neu ausrichten.',4000)}
   if(live)navigator.wakeLock?.request('screen').catch(()=>{});

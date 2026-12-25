@@ -1,6 +1,6 @@
 # Sternenkarte
 
-Eine Sternkarte im Browser, die sich mit dem Handy mitdreht.
+Eine Sternkarte im Browser, die sich mit dem Handy mitdreht. Im Kamera-Modus liegen die Markierungen über dem Live-Bild.
 
 - `index.html`: die ganze App mit Sterndaten
 - `sw.js`: macht sie offline nutzbar
